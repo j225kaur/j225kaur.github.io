@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.vite/
+*.log
+!node_modules/.bin/
+!node_modules/.bin/baseline-browser-mapping
