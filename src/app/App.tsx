@@ -1,10 +1,12 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect } from "react";
 import {
   ArrowRight, Send, Github, ExternalLink, ChevronDown,
   Sparkles, Terminal, Globe, Cpu, MapPin, Calendar,
-  Upload, X, ImageIcon, ArrowLeft, Plus, Camera
+  X, ImageIcon, ArrowLeft
 } from "lucide-react";
+import { ImageWithFallback } from "./components/figma/ImageWithFallback";
 import { motion, AnimatePresence } from "motion/react";
+import travelData from "../data/travel.json";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -113,56 +115,7 @@ const WORK_EXPERIENCE = [
   },
 ];
 
-const SAMPLE_ENTRIES: TravelEntry[] = [
-  {
-    id: "1",
-    location: "Kyoto, Japan",
-    date: "Mar 2024",
-    caption: "Arashiyama bamboo grove at dawn — arrived before the crowds.",
-    src: "https://images.unsplash.com/photo-1528360983277-13d401cdc186?w=800&h=1100&fit=crop&auto=format",
-    aspectRatio: "portrait",
-  },
-  {
-    id: "2",
-    location: "Cinque Terre, Italy",
-    date: "Sep 2023",
-    caption: "The trail from Vernazza to Monterosso, late afternoon light.",
-    src: "https://images.unsplash.com/photo-1516483638261-f4dbaf036963?w=1100&h=750&fit=crop&auto=format",
-    aspectRatio: "landscape",
-  },
-  {
-    id: "3",
-    location: "Patagonia, Chile",
-    date: "Jan 2023",
-    caption: "Torres del Paine W trek, day three. Worth every blister.",
-    src: "https://images.unsplash.com/photo-1501854140801-50d01698950b?w=800&h=800&fit=crop&auto=format",
-    aspectRatio: "square",
-  },
-  {
-    id: "4",
-    location: "Faroe Islands",
-    date: "Jul 2023",
-    caption: "Saksun village — you can drive there in 20 minutes or hike for hours.",
-    src: "https://images.unsplash.com/photo-1539635278303-d4002c07eae3?w=800&h=1100&fit=crop&auto=format",
-    aspectRatio: "portrait",
-  },
-  {
-    id: "5",
-    location: "Marrakech, Morocco",
-    date: "Apr 2023",
-    caption: "The souks at Djemaa el-Fna as the light goes golden.",
-    src: "https://images.unsplash.com/photo-1539020140153-e479b8c22e70?w=1100&h=750&fit=crop&auto=format",
-    aspectRatio: "landscape",
-  },
-  {
-    id: "6",
-    location: "Svalbard, Norway",
-    date: "Feb 2024",
-    caption: "Northern lights over Longyearbyen — 78°N and totally worth it.",
-    src: "https://images.unsplash.com/photo-1531366936337-7c912a4589a7?w=1100&h=750&fit=crop&auto=format",
-    aspectRatio: "landscape",
-  },
-];
+const SAMPLE_ENTRIES: TravelEntry[] = (travelData as TravelEntry[]);
 
 // ─── Chatbot ──────────────────────────────────────────────────────────────────
 
@@ -225,16 +178,32 @@ function Chatbot() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, typing]);
 
-  const send = () => {
+  const send = async () => {
     const trimmed = input.trim();
     if (!trimmed) return;
     setInput("");
-    setMessages((prev) => [...prev, { role: "user", text: trimmed }]);
+    const nextMessages: Message[] = [...messages, { role: "user", text: trimmed }];
+    setMessages(nextMessages);
     setTyping(true);
-    setTimeout(() => {
-      setTyping(false);
+
+    try {
+      const res = await fetch("https://chatbot-worker.jasvinkaur.workers.dev", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: trimmed,
+          history: nextMessages.slice(0, -1), // everything except the message just sent
+        }),
+      });
+      if (!res.ok) throw new Error("Worker request failed");
+      const data = await res.json();
+      setMessages((prev) => [...prev, { role: "assistant", text: data.reply }]);
+    } catch {
+      // Fallback so the widget still feels alive if the worker is down or rate-limited.
       setMessages((prev) => [...prev, { role: "assistant", text: pickResponse(trimmed) }]);
-    }, 900 + Math.random() * 600);
+    } finally {
+      setTyping(false);
+    }
   };
 
   const suggestions = ["What have you worked on?", "What's your tech stack?", "Tell me about your projects"];
@@ -342,177 +311,9 @@ function ProjectCard({ project, index }: { project: typeof PROJECTS[0]; index: n
   );
 }
 
-// ─── Travel: Upload modal ─────────────────────────────────────────────────────
-
-type UploadFormProps = {
-  onClose: () => void;
-  onSave: (entry: TravelEntry) => void;
-};
-
-function UploadModal({ onClose, onSave }: UploadFormProps) {
-  const [dragOver, setDragOver] = useState(false);
-  const [preview, setPreview] = useState<string | null>(null);
-  const [location, setLocation] = useState("");
-  const [date, setDate] = useState("");
-  const [caption, setCaption] = useState("");
-  const [aspectRatio, setAspectRatio] = useState<TravelEntry["aspectRatio"]>("landscape");
-  const fileRef = useRef<HTMLInputElement>(null);
-
-  const handleFile = (file: File) => {
-    if (!file.type.startsWith("image/")) return;
-    const url = URL.createObjectURL(file);
-    setPreview(url);
-    const img = new Image();
-    img.onload = () => {
-      const ratio = img.width / img.height;
-      if (ratio > 1.2) setAspectRatio("landscape");
-      else if (ratio < 0.85) setAspectRatio("portrait");
-      else setAspectRatio("square");
-    };
-    img.src = url;
-  };
-
-  const onDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    setDragOver(false);
-    const file = e.dataTransfer.files[0];
-    if (file) handleFile(file);
-  }, []);
-
-  const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) handleFile(file);
-  };
-
-  const handleSave = () => {
-    if (!preview || !location) return;
-    onSave({
-      id: Date.now().toString(),
-      location,
-      date: date || "Recent",
-      caption,
-      src: preview,
-      aspectRatio,
-    });
-    onClose();
-  };
-
-  return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
-      onClick={(e) => e.target === e.currentTarget && onClose()}
-    >
-      <motion.div
-        initial={{ scale: 0.95, y: 16 }}
-        animate={{ scale: 1, y: 0 }}
-        exit={{ scale: 0.95, y: 16 }}
-        transition={{ duration: 0.25 }}
-        className="w-full max-w-lg bg-card border border-border rounded-2xl overflow-hidden shadow-2xl"
-      >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border">
-          <div className="flex items-center gap-2">
-            <Camera size={16} className="text-accent" />
-            <span className="text-sm font-medium text-foreground" style={{ fontFamily: "'DM Sans', sans-serif" }}>
-              Add a travel entry
-            </span>
-          </div>
-          <button onClick={onClose} className="text-muted-foreground hover:text-foreground transition-colors">
-            <X size={16} />
-          </button>
-        </div>
-
-        <div className="p-6 space-y-4">
-          {/* Drop zone */}
-          <div
-            onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={onDrop}
-            onClick={() => fileRef.current?.click()}
-            className={`relative rounded-xl border-2 border-dashed transition-all cursor-pointer overflow-hidden ${
-              dragOver ? "border-accent/60 bg-accent/5" : "border-border hover:border-muted-foreground/40"
-            }`}
-            style={{ height: preview ? 220 : 140 }}
-          >
-            <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onFileChange} />
-            {preview ? (
-              <>
-                <img src={preview} alt="Preview" className="w-full h-full object-cover" />
-                <div className="absolute inset-0 bg-black/30 opacity-0 hover:opacity-100 transition-opacity flex items-center justify-center">
-                  <span className="text-xs text-white" style={{ fontFamily: "'DM Mono', monospace" }}>Click to replace</span>
-                </div>
-              </>
-            ) : (
-              <div className="flex flex-col items-center justify-center h-full gap-2 text-muted-foreground">
-                <Upload size={20} />
-                <span className="text-sm" style={{ fontFamily: "'DM Sans', sans-serif" }}>Drop an image or click to browse</span>
-              </div>
-            )}
-          </div>
-
-          {/* Fields */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs text-muted-foreground mb-1.5 flex items-center gap-1" style={{ fontFamily: "'DM Mono', monospace" }}>
-                <MapPin size={11} /> Location *
-              </label>
-              <input
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-                placeholder="e.g. Kyoto, Japan"
-                className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-primary/50 transition-colors"
-                style={{ fontFamily: "'DM Sans', sans-serif" }}
-              />
-            </div>
-            <div>
-              <label className="text-xs text-muted-foreground mb-1.5 flex items-center gap-1" style={{ fontFamily: "'DM Mono', monospace" }}>
-                <Calendar size={11} /> Date
-              </label>
-              <input
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                placeholder="e.g. Mar 2024"
-                className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-primary/50 transition-colors"
-                style={{ fontFamily: "'DM Sans', sans-serif" }}
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="text-xs text-muted-foreground mb-1.5 block" style={{ fontFamily: "'DM Mono', monospace" }}>
-              Caption
-            </label>
-            <textarea
-              value={caption}
-              onChange={(e) => setCaption(e.target.value)}
-              placeholder="A line or two about this moment…"
-              rows={2}
-              className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-primary/50 transition-colors resize-none"
-              style={{ fontFamily: "'DM Sans', sans-serif" }}
-            />
-          </div>
-
-          <button
-            onClick={handleSave}
-            disabled={!preview || !location}
-            className="w-full py-2.5 bg-primary text-primary-foreground rounded-xl text-sm font-medium disabled:opacity-40 hover:bg-primary/85 transition-colors"
-            style={{ fontFamily: "'DM Sans', sans-serif" }}
-          >
-            Add to diary
-          </button>
-        </div>
-      </motion.div>
-    </motion.div>
-  );
-}
-
 // ─── Travel: Gallery card ──────────────────────────────────────────────────────
 
-function GalleryCard({ entry, index, onRemove }: { entry: TravelEntry; index: number; onRemove: (id: string) => void }) {
-  const [hovered, setHovered] = useState(false);
-
+function GalleryCard({ entry, index }: { entry: TravelEntry; index: number }) {
   const heightClass =
     entry.aspectRatio === "portrait" ? "h-80" : entry.aspectRatio === "square" ? "h-56" : "h-52";
 
@@ -523,10 +324,8 @@ function GalleryCard({ entry, index, onRemove }: { entry: TravelEntry; index: nu
       exit={{ opacity: 0, scale: 0.95 }}
       transition={{ duration: 0.4, delay: index * 0.05 }}
       className={`relative rounded-2xl overflow-hidden bg-secondary border border-border group cursor-pointer ${heightClass}`}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
     >
-      <img
+      <ImageWithFallback
         src={entry.src}
         alt={entry.location}
         className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
@@ -534,22 +333,6 @@ function GalleryCard({ entry, index, onRemove }: { entry: TravelEntry; index: nu
 
       {/* Gradient overlay */}
       <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
-
-      {/* Remove button */}
-      <AnimatePresence>
-        {hovered && (
-          <motion.button
-            initial={{ opacity: 0, scale: 0.8 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.8 }}
-            transition={{ duration: 0.15 }}
-            onClick={(e) => { e.stopPropagation(); onRemove(entry.id); }}
-            className="absolute top-3 right-3 w-7 h-7 rounded-full bg-black/60 backdrop-blur-sm flex items-center justify-center text-white/80 hover:text-white hover:bg-black/80 transition-colors"
-          >
-            <X size={12} />
-          </motion.button>
-        )}
-      </AnimatePresence>
 
       {/* Meta */}
       <div className="absolute bottom-0 left-0 right-0 p-4">
@@ -576,16 +359,7 @@ function GalleryCard({ entry, index, onRemove }: { entry: TravelEntry; index: nu
 // ─── Travel page ──────────────────────────────────────────────────────────────
 
 function TravelPage({ onBack }: { onBack: () => void }) {
-  const [entries, setEntries] = useState<TravelEntry[]>(SAMPLE_ENTRIES);
-  const [showUpload, setShowUpload] = useState(false);
-
-  const addEntry = (entry: TravelEntry) => {
-    setEntries((prev) => [entry, ...prev]);
-  };
-
-  const removeEntry = (id: string) => {
-    setEntries((prev) => prev.filter((e) => e.id !== id));
-  };
+  const [entries] = useState<TravelEntry[]>(SAMPLE_ENTRIES);
 
   // Masonry-style: split into 3 columns, distribute entries
   const columns: TravelEntry[][] = [[], [], []];
@@ -609,14 +383,6 @@ function TravelPage({ onBack }: { onBack: () => void }) {
           <div className="w-2 h-2 rounded-full bg-accent animate-pulse" />
           <span className="text-sm text-muted-foreground" style={{ fontFamily: "'DM Mono', monospace" }}>Jasvin Kaur</span>
         </div>
-        <button
-          onClick={() => setShowUpload(true)}
-          className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-xl text-sm font-medium hover:bg-primary/85 transition-colors"
-          style={{ fontFamily: "'DM Sans', sans-serif" }}
-        >
-          <Plus size={14} />
-          Add entry
-        </button>
       </header>
 
       <div className="relative px-6 pt-32 pb-24 max-w-6xl mx-auto">
@@ -652,15 +418,8 @@ function TravelPage({ onBack }: { onBack: () => void }) {
               <ImageIcon size={24} className="text-muted-foreground" />
             </div>
             <p className="text-muted-foreground text-sm mb-4" style={{ fontFamily: "'DM Sans', sans-serif" }}>
-              No entries yet. Upload your first travel photo.
+              No entries yet.
             </p>
-            <button
-              onClick={() => setShowUpload(true)}
-              className="flex items-center gap-2 px-5 py-2.5 bg-primary text-primary-foreground rounded-xl text-sm font-medium hover:bg-primary/85 transition-colors"
-              style={{ fontFamily: "'DM Sans', sans-serif" }}
-            >
-              <Upload size={14} /> Upload a photo
-            </button>
           </motion.div>
         ) : (
           <>
@@ -674,7 +433,6 @@ function TravelPage({ onBack }: { onBack: () => void }) {
                         key={entry.id}
                         entry={entry}
                         index={ci * 10 + i}
-                        onRemove={removeEntry}
                       />
                     ))}
                   </AnimatePresence>
@@ -687,7 +445,7 @@ function TravelPage({ onBack }: { onBack: () => void }) {
                 <div key={ci} className="flex flex-col gap-4">
                   <AnimatePresence>
                     {entries.filter((_, i) => i % 2 === ci).map((entry, i) => (
-                      <GalleryCard key={entry.id} entry={entry} index={i} onRemove={removeEntry} />
+                      <GalleryCard key={entry.id} entry={entry} index={i} />
                     ))}
                   </AnimatePresence>
                 </div>
@@ -697,7 +455,7 @@ function TravelPage({ onBack }: { onBack: () => void }) {
             <div className="flex sm:hidden flex-col gap-4">
               <AnimatePresence>
                 {entries.map((entry, i) => (
-                  <GalleryCard key={entry.id} entry={entry} index={i} onRemove={removeEntry} />
+                  <GalleryCard key={entry.id} entry={entry} index={i} />
                 ))}
               </AnimatePresence>
             </div>
@@ -705,11 +463,6 @@ function TravelPage({ onBack }: { onBack: () => void }) {
         )}
       </div>
 
-      <AnimatePresence>
-        {showUpload && (
-          <UploadModal onClose={() => setShowUpload(false)} onSave={addEntry} />
-        )}
-      </AnimatePresence>
     </div>
   );
 }
@@ -937,7 +690,7 @@ function HomePage({ onNavigate }: { onNavigate: (page: Page) => void }) {
             <Chatbot />
           </div>
           <p className="text-center text-xs text-muted-foreground mt-3" style={{ fontFamily: "'DM Mono', monospace" }}>
-            powered by claude · trained on my data
+            powered by gemini · trained on my data
           </p>
         </motion.div>
 
