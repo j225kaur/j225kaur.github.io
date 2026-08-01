@@ -1,0 +1,6 @@
+name = "chatbot-worker"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+# Secret is set via: npx wrangler secret put GEMINI_API_KEY
+# No paid Cloudflare tier needed — Workers free plan covers this.
